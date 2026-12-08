@@ -589,29 +589,69 @@ addEventListener('keydown',e=>{
 });
 addEventListener('keyup',e=>{keys[e.code]=false;});
 
-/* ---------- tela cheia ---------- */
+/* ---------- tela cheia e aviso iOS ---------- */
 const B=document.body,bBtn=document.getElementById('fs'),d=document.documentElement;
+const fsIco=document.getElementById('fs-ico'),fsLbl=document.getElementById('fs-lbl');
 const nativeFs=()=>document.fullscreenElement||document.webkitFullscreenElement;
 const canNativeFs=!!(d.requestFullscreen||d.webkitRequestFullscreen)&&(document.fullscreenEnabled||document.webkitFullscreenEnabled);
-function toggleFs(){
-  if(nativeFs()){(document.exitFullscreen||document.webkitExitFullscreen).call(document);return;}
-  if(B.classList.contains('cheia')){B.classList.remove('cheia');return;}
-  if(canNativeFs){
-    try{
-      const p=(d.requestFullscreen||d.webkitRequestFullscreen).call(d);
-      if(p&&p.catch)p.catch(()=>B.classList.add('cheia'));
-      return;
-    }catch(_){}
-  }
-  B.classList.add('cheia');
-}
-bBtn.addEventListener('click',e=>{e.preventDefault();bBtn.blur();toggleFs();});
-
-const isIOS=/iphone|ipad|ipod/i.test(navigator.userAgent)&&!window.navigator.standalone;
+const isIOS=/iphone|ipad|ipod/i.test(navigator.userAgent);
+const isStandalone=window.navigator.standalone||window.matchMedia('(display-mode: standalone)').matches;
 const iosTip=document.getElementById('ios-tip');
-if(isIOS&&iosTip)iosTip.style.display='block';
 const iosClose=document.getElementById('ios-tip-close');
-if(iosClose)iosClose.addEventListener('click',()=>{iosTip.style.display='none';});
+let tipTimer=null;
+
+function syncFsUI(){
+  const active=Boolean(nativeFs()||B.classList.contains('cheia'));
+  if(fsLbl)fsLbl.textContent=active?'Sair':'Tela Cheia';
+  if(fsIco)fsIco.innerHTML=active
+    ?'<path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/>'
+    :'<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>';
+}
+
+function showIosTip(){
+  if(!iosTip)return;
+  iosTip.style.display='block';
+  clearTimeout(tipTimer);
+  tipTimer=setTimeout(()=>{if(iosTip)iosTip.style.display='none';},5500);
+}
+if(iosClose)iosClose.addEventListener('click',()=>{if(iosTip)iosTip.style.display='none';clearTimeout(tipTimer);});
+
+async function toggleFs(){
+  const nativeEl=nativeFs();
+  if(nativeEl){
+    const ex=document.exitFullscreen||document.webkitExitFullscreen;
+    if(ex){try{await ex.call(document);}catch(_){}}
+    B.classList.remove('cheia');
+    if(iosTip)iosTip.style.display='none';
+    syncFsUI();
+    return;
+  }
+
+  if(canNativeFs&&!isIOS){
+    try{
+      await (d.requestFullscreen||d.webkitRequestFullscreen).call(d);
+      B.classList.add('cheia');
+      syncFsUI();
+      return;
+    }catch(_){/* fallback se bloqueado em iframe */}
+  }
+
+  const entering=!B.classList.contains('cheia');
+  B.classList.toggle('cheia',entering);
+  try{window.scrollTo(0,1);}catch(_){}
+  if(entering&&isIOS&&!isStandalone)showIosTip();
+  else if(iosTip)iosTip.style.display='none';
+  syncFsUI();
+}
+
+bBtn.addEventListener('click',e=>{e.preventDefault();bBtn.blur();toggleFs();});
+['fullscreenchange','webkitfullscreenchange'].forEach(ev=>{
+  document.addEventListener(ev,()=>{
+    if(!nativeFs())B.classList.remove('cheia');
+    syncFsUI();
+  });
+});
+syncFsUI();
 
 /* ---------- inicialização ---------- */
 newTerrain();b=mkBike(START_X);camX=b.x-240;camY=b.y-H*.58;
