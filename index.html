@@ -126,14 +126,21 @@ function genGroup(){
     for(let i=0;i<n;i++)add(rr(68,88),i%2===0?y0-a:y0);
     add(rr(85,125),y0);
   };
-  const rocks=(n)=>{
+  const ramps=(n)=>{
     for(let i=0;i<n;i++){
-      add(rr(85,135)-d*18,y);
-      const h=rr(16,24)+d*7,cx=x+28;
-      add(28,y-h);add(28,y);
-      objs.push({t:'rock',x:cx,h:h});
+      add(rr(100,150),y);
+      const rw=rr(65,85),rh=rr(28,42)+d*10;
+      const rx=x;
+      // Rampa de lançamento suave e reta
+      add(rw,y-rh,true);
+      const lipX=x,lipY=y;
+      // Aterrissagem suave e inclinada para receber o salto
+      const drop=Math.min(rh+rr(8,18),360-y);
+      const landW=rr(190,270)+d*35;
+      add(landW,y+drop);
+      add(rr(80,120),y);
+      objs.push({t:'ramp',x:rx,w:rw,h:rh,y:lipY+rh,lipX:lipX,lipY:lipY});
     }
-    add(rr(95,145),y);
   };
   const firejump=()=>{
     add(rr(160,210),y);
@@ -150,13 +157,13 @@ function genGroup(){
     add(rr(110,145),y);
     for(let i=0;i<3;i++)objs.push({t:'boost',x:x+70+i*170});
     add(600,y);
-    if(rnd()<.5)rocks(1+Math.floor(rnd()*2));else jump(90);
+    if(rnd()<.5)ramps(1+Math.floor(rnd()*2));else jump(90);
   };
   const lx=L.x;
   if(lx<1600||r<.16)hills();
   else if(r<.34)jump(160);
   else if(r<.46)whoops();
-  else if(r<.65)rocks(1+Math.floor(rnd()*(1+d*2.2)));
+  else if(r<.65)ramps(1+Math.floor(rnd()*(1+d*2.2)));
   else if(r<.78&&lx>2600)firejump();
   else if(r<.92&&lx>2200)speedzone();
   else jump(160);
@@ -220,9 +227,9 @@ function mkBike(x){
 }
 function inputs(){
   return{
-    gas:!!(keys.ArrowRight||keys.KeyD||touch.gas),
-    brake:!!(keys.ArrowLeft||keys.KeyA||keys.KeyS||touch.brake),
-    lean:((keys.ArrowRight||keys.KeyD||touch.right)?1:0)-((keys.ArrowLeft||keys.KeyA||keys.ArrowUp||keys.KeyW||touch.left)?1:0)
+    gas:!!(keys.ArrowRight||keys.KeyD||keys.ArrowUp||keys.KeyW||keys.Space||touch.gas),
+    brake:!!(keys.ArrowDown||keys.KeyS||touch.brake),
+    lean:((keys.KeyD||touch.right)?1:0)-((keys.ArrowLeft||keys.KeyA||touch.left)?1:0)
   };
 }
 function crash(){
@@ -234,11 +241,14 @@ function crash(){
   for(let i=0;i<14;i++)particles.push({x:b.x,y:b.y,vx:(Math.random()-.3)*180,vy:-Math.random()*160,l:.8,m:.8,s:4+Math.random()*5,c:'#c9a070'});
 }
 function landing(){
-  const rel=Math.abs(angDiff(b.a,Math.atan(gS(b.x))));
-  if(rel>1.3){crash();return;}
+  const slope=Math.atan(gS(b.x));
+  const rel=Math.abs(angDiff(b.a,slope));
+  // Só cai se aterrissar de cabeça para baixo / invertido (ângulo extremo > 115 graus / 2.0 rad)
+  if(rel>2.0||Math.cos(rel)<-0.35){crash();return;}
+  b.w*=.4;
   const n=Math.floor(Math.abs(b.airRot)/(2*PI)+.3);
   if(n>0)b.pend={n:n,txt:(b.airRot>0?'FRONT FLIP':'BACK FLIP')+(n>1?' x'+n:''),t:.35};
-  if(b.air>.45)snd('land');
+  if(b.air>.35)snd('land');
 }
 function phys(dt){
   const inp=inputs();
@@ -266,7 +276,8 @@ function phys(dt){
       if(brk)Ft=clamp(-CT*vt,-lim,lim);
       else if(gas&&i===0&&vt<VMAX)Ft=clamp(CT*(VMAX-vt),0,lim);
       const Fx=Fn*nx+Ft*tx,Fy=Fn*ny+Ft*ty;
-      ax+=Fx;ay+=Fy;al+=(rx*Fy-ry*Fx)/INERTIA;
+      const torque=(rx*Fy-ry*Fx)/INERTIA;
+      ax+=Fx;ay+=Fy;al+=clamp(torque,-35,35);
       b.contact[i]=true;b.vt[i]=vt;nc++;b.load[i]=Math.max(b.load[i],Fn);
     }
   }
@@ -285,12 +296,26 @@ function phys(dt){
   b.w-=b.w*(nc?2:.25)*dt;
   b.x+=b.vx*dt;b.y+=b.vy*dt;b.a+=b.w*dt;
   if(b.a>PI)b.a-=2*PI;else if(b.a<-PI)b.a+=2*PI;
-  if(nc===0){b.air+=dt;b.airRot+=b.w*dt;}
-  else{if(b.air>.2&&!b.crashed)landing();b.air=0;b.airRot=0;}
+  if(nc===0){
+    b.air+=dt;
+    b.airRot+=b.w*dt;
+    if(!lean){
+      const targetA=clamp(Math.atan2(b.vy,Math.max(120,b.vx)),-0.65,0.45);
+      al-=3.5*angDiff(b.a,targetA);
+      b.w-=b.w*1.8*dt;
+    }
+  }else{
+    if(b.air>.2&&!b.crashed)landing();
+    b.air=0;
+    b.airRot=0;
+  }
   if(!b.crashed){
-    const c2=Math.cos(b.a),s2=Math.sin(b.a),hx_=4*BS,hy_=-32*BS;
-    const hpx=b.x+hx_*c2-hy_*s2,hpy=b.y+hx_*s2+hy_*c2;
-    if(gY(hpx)-hpy<8*BS)crash();
+    const isUpright=Math.cos(b.a)>0.15;
+    if(!isUpright){
+      const c2=Math.cos(b.a),s2=Math.sin(b.a),hx_=4*BS,hy_=-32*BS;
+      const hpx=b.x+hx_*c2-hy_*s2,hpy=b.y+hx_*s2+hy_*c2;
+      if(gY(hpx)-hpy<0)crash();
+    }
   }
   if(b.crashed&&b.rider){
     const r=b.rider;
@@ -487,10 +512,42 @@ function drawShadow(){
 }
 function drawProps(){
   for(const o of objs){
-    if(o.t==='rock'){
-      const x=o.x-camX;if(x<-60||x>W+60)continue;
-      const py=gY(o.x)-camY,by=py+o.h+2,ry=o.h+6,rx=36;
-      ctx.fillStyle='#8f99a6';ctx.beginPath();ctx.ellipse(x,by,rx,ry,0,PI,2*PI);ctx.fill();
+    if(o.t==='ramp'){
+      const x=o.x-camX;if(x<-120||x>W+120)continue;
+      const y=o.y-camY,w=o.w,h=o.h;
+      ctx.save();
+      // Estrutura de madeira / suporte da rampa
+      ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(x+w,y-h);ctx.lineTo(x+w,y);ctx.closePath();
+      const rg=ctx.createLinearGradient(x,y,x+w,y-h);
+      rg.addColorStop(0,'#7c3a14');rg.addColorStop(1,'#c26116');
+      ctx.fillStyle=rg;ctx.fill();
+      // Vigas verticais da rampa
+      ctx.strokeStyle='rgba(40,15,5,.55)';ctx.lineWidth=2;
+      for(let k=1;k<4;k++){
+        const fx=x+w*(k/4),fy=y-h*(k/4);
+        ctx.beginPath();ctx.moveTo(fx,y);ctx.lineTo(fx,fy);ctx.stroke();
+      }
+      // Pista superior inclinada de salto (amarelo vibrante)
+      ctx.lineWidth=3.5;ctx.strokeStyle='#f59e0b';
+      ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(x+w,y-h);ctx.stroke();
+      // Borda de decolagem com faixa vermelha de sinalização
+      ctx.lineWidth=3;ctx.strokeStyle='#ef4444';
+      ctx.beginPath();ctx.moveTo(x+w,y-h);ctx.lineTo(x+w,y);ctx.stroke();
+      // Tag de indicação de salto
+      ctx.fillStyle='#fef08a';ctx.font='bold 9px system-ui,sans-serif';ctx.textAlign='center';
+      ctx.fillText('▲ RAMPA',x+w*.55,y-h*.35);
+      ctx.restore();
+    }else if(o.t==='boost'){
+      const x=o.x-camX;if(x<-80||x>W+80)continue;
+      const y=gY(o.x)-camY,a=Math.atan(gS(o.x));
+      ctx.save();ctx.translate(x,y);ctx.rotate(a);
+      ctx.fillStyle='#ffd23a';ctx.fillRect(-22,-3,44,5);
+      ctx.restore();
+    }else if(o.t==='fire'){
+      if(o.x1-camX<-40||o.x0-camX>W+40)continue;
+      ctx.save();ctx.strokeStyle='#ef4444';ctx.lineWidth=6;ctx.beginPath();
+      let f=true;for(let px=Math.max(o.x0,camX-20);px<=Math.min(o.x1,camX+W+20);px+=10){const yy=gY(px)-camY+3;if(f){ctx.moveTo(px-camX,yy);f=false;}else ctx.lineTo(px-camX,yy);}
+      ctx.stroke();ctx.restore();
     }
   }
 }
